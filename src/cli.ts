@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { auditPath, buildDemoReport } from "./auditor.js";
-import { formatHtml, formatMarkdown, formatTable } from "./reporter.js";
+import path from "node:path";
+import { auditPath, buildDemoReport, sortAndDedupeBibtex } from "./auditor.js";
+import { formatHtml, formatMarkdown, formatSarif, formatTable } from "./reporter.js";
 
 function printHelp(): void {
   console.log(`
-bibcheck — Zero-dependency BibTeX & LaTeX citation auditor
+bibcheck v0.2.0 — Zero-dependency BibTeX & LaTeX citation auditor
 
 Usage:
   bibcheck [path] [options]
 
 Options:
-  --format <fmt>      Output format: table | json | markdown | html (default: table)
+  --sort-bib          Sort .bib file alphabetically by key and remove exact duplicate keys (writes .bak)
+  --format <fmt>      Output format: table | json | markdown | html | sarif (default: table)
   --out <file>        Write report to file
   --fail-on-error     Exit with code 1 if any error-level issue is detected
   --fail-on-warning   Exit with code 1 if any error or warning is detected
@@ -28,7 +30,8 @@ function main(): void {
   }
 
   let target = ".";
-  let format: "table" | "json" | "markdown" | "html" = "table";
+  let sortBib = false;
+  let format: "table" | "json" | "markdown" | "html" | "sarif" = "table";
   let outFile: string | undefined;
   let failOnError = false;
   let failOnWarning = false;
@@ -36,17 +39,32 @@ function main(): void {
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === "--fail-on-error") failOnError = true;
+    if (a === "--sort-bib") sortBib = true;
+    else if (a === "--fail-on-error") failOnError = true;
     else if (a === "--fail-on-warning") failOnWarning = true;
     else if (a === "--demo") demo = true;
     else if (a === "--format" && args[i + 1]) {
       const f = args[++i];
-      if (f === "table" || f === "json" || f === "markdown" || f === "html") format = f;
+      if (f === "table" || f === "json" || f === "markdown" || f === "html" || f === "sarif") {
+        format = f;
+      }
     } else if (a === "--out" && args[i + 1]) {
       outFile = args[++i];
     } else if (!a.startsWith("-")) {
       target = a;
     }
+  }
+
+  if (sortBib) {
+    const abs = path.resolve(target);
+    const original = fs.readFileSync(abs, "utf8");
+    const res = sortAndDedupeBibtex(original);
+    fs.writeFileSync(`${abs}.bak`, original, "utf8");
+    fs.writeFileSync(abs, res.formatted, "utf8");
+    console.log(
+      `Sorted ${res.totalEntries} entries in ${target} (removed ${res.removedDuplicates} duplicate key(s), backup saved to ${target}.bak).`
+    );
+    process.exit(0);
   }
 
   const report = demo ? buildDemoReport() : auditPath(target);
@@ -57,7 +75,9 @@ function main(): void {
         ? formatMarkdown(report)
         : format === "html"
           ? formatHtml(report)
-          : formatTable(report);
+          : format === "sarif"
+            ? formatSarif(report)
+            : formatTable(report);
 
   if (outFile) {
     fs.writeFileSync(outFile, rendered, "utf8");

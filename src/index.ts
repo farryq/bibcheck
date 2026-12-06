@@ -1,5 +1,6 @@
 export {
   parseBibtex,
+  sortAndDedupeBibtex,
   extractTexCitations,
   auditBibliography,
   auditPath,
@@ -10,4 +11,4 @@ export {
   type BibReport,
 } from "./auditor.js";
 
-export { formatTable, formatMarkdown, formatHtml } from "./reporter.js";
+export { formatTable, formatMarkdown, formatHtml, formatSarif } from "./reporter.js";

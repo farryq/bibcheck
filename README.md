@@ -2,7 +2,11 @@
 
 **Zero-dependency local BibTeX & LaTeX citation auditor.**
 
-Catch duplicate citation keys, duplicate DOIs/titles, missing required BibTeX fields, malformed years, unescaped `&` / `%` in titles, broken `\cite{}` references in `.tex` files, and uncited `.bib` entries before submitting to Nature, NeurIPS, ICML, or IEEE.
+## What's New in v0.2.0
+
+- **Auto-Sort & Deduplicate (`--sort-bib`)**: Alphabetically sort `.bib` entries by key and remove exact duplicate keys (with automatic `.bak` backup).
+- **SARIF 2.1.0 Output (`--format sarif`)**: Native GitHub Code Scanning integration.
+- **2 New Academic Rules**: `BIB009-MISC-MISSING-ID` (catches `@misc`/preprints missing `eprint`/`doi`/`url`) and `BIB010-UNBRACED-ACRONYM` (catches bare `LLM`/`GPU`/`DNA` acronyms that BibTeX styles lowercase).
 
 ## Quick Start
 
@@ -11,37 +15,10 @@ Catch duplicate citation keys, duplicate DOIs/titles, missing required BibTeX fi
 npx @farryq/bibcheck --demo
 
 # Audit a LaTeX paper directory (.bib + .tex)
-npx @farryq/bibcheck ./paper
+npx @farryq/bibcheck ./paper --fail-on-error
 
-# Audit a single .bib file
-npx @farryq/bibcheck references.bib
-
-# CI gate on Error-level citation bugs
-npx @farryq/bibcheck ./paper --fail-on-error --format markdown
-
-# Generate standalone HTML audit report
-npx @farryq/bibcheck ./paper --format html --out bibcheck-report.html
-```
-
-## Rules Checked
-
-- `BIB001-DUPLICATE-KEY` (Error)
-- `BIB002-MISSING-FIELD` (Warning)
-- `BIB003-INVALID-YEAR` (Warning)
-- `BIB004-UNESCAPED-LATEX` (Warning)
-- `BIB005-DUPLICATE-TITLE` (Warning)
-- `BIB006-DUPLICATE-DOI` (Error)
-- `BIB007-UNDEFINED-CITE` (Error)
-- `BIB008-UNCITED-ENTRY` (Info)
-
-## GitHub Actions
-
-```yaml
-- uses: farryq/bibcheck@v0.1.0
-  with:
-    path: ./paper
-    fail-on-error: "true"
-    format: markdown
+# Sort & deduplicate references.bib in-place
+npx @farryq/bibcheck references.bib --sort-bib
 ```
 
 ## License

@@ -7,7 +7,7 @@ function pad(str: string, width: number): string {
 export function formatTable(report: BibReport): string {
   const lines: string[] = [];
   lines.push("");
-  lines.push("  bibcheck — BibTeX & LaTeX Citation Auditor");
+  lines.push("  bibcheck v0.2.0 — BibTeX & LaTeX Citation Auditor");
   lines.push("");
   lines.push(
     `  .bib files: ${report.bibFiles} · .tex files: ${report.texFiles} · Entries: ${report.totalEntries} · Citations: ${report.totalCitations}`
@@ -24,9 +24,9 @@ export function formatTable(report: BibReport): string {
   }
 
   const c1 = 8;
-  const c2 = 22;
+  const c2 = 24;
   const c3 = 20;
-  const c4 = 52;
+  const c4 = 50;
   lines.push("");
   lines.push(`┌${"─".repeat(c1 + 2)}┬${"─".repeat(c2 + 2)}┬${"─".repeat(c3 + 2)}┬${"─".repeat(c4 + 2)}┐`);
   lines.push(`│ ${pad("Level", c1)} │ ${pad("Rule", c2)} │ ${pad("Location", c3)} │ ${pad("Message", c4)} │`);
@@ -63,6 +63,38 @@ export function formatMarkdown(report: BibReport): string {
     );
   }
   return lines.join("\n");
+}
+
+export function formatSarif(report: BibReport): string {
+  const sarif = {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "bibcheck",
+            version: "0.2.0",
+            informationUri: "https://github.com/farryq/bibcheck",
+          },
+        },
+        results: report.findings.map((f) => ({
+          ruleId: f.rule,
+          level: f.severity === "error" ? "error" : f.severity === "warning" ? "warning" : "note",
+          message: { text: f.message },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: f.file },
+                region: { startLine: f.line },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  };
+  return JSON.stringify(sarif, null, 2);
 }
 
 function esc(s: string): string {

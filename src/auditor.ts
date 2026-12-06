@@ -8,6 +8,7 @@ export interface BibEntry {
   key: string;
   file: string;
   line: number;
+  raw: string;
   fields: Record<string, string>;
 }
 
@@ -64,7 +65,6 @@ export function parseBibtex(content: string, fileLabel = "references.bib"): BibE
     const closeDelim = openDelim === "{" ? "}" : ")";
     const bodyStart = at + 1 + headerMatch[0].length;
 
-    // Walk balanced delimiters to find the end of this entry
     let depth = 1;
     let pos = bodyStart;
     while (pos < len && depth > 0) {
@@ -79,6 +79,7 @@ export function parseBibtex(content: string, fileLabel = "references.bib"): BibE
       continue;
     }
 
+    const rawEntry = content.slice(at, pos).trim();
     const body = content.slice(bodyStart, pos - 1);
     const firstComma = body.indexOf(",");
     if (firstComma === -1) continue;
@@ -87,7 +88,6 @@ export function parseBibtex(content: string, fileLabel = "references.bib"): BibE
     const fieldsStr = body.slice(firstComma + 1);
     const fields: Record<string, string> = {};
 
-    // Parse key = {value} or "value" or bareword
     let fp = 0;
     while (fp < fieldsStr.length) {
       while (fp < fieldsStr.length && /[\s,]/.test(fieldsStr[fp])) fp++;
@@ -127,10 +127,37 @@ export function parseBibtex(content: string, fileLabel = "references.bib"): BibE
       fields[fieldName] = value;
     }
 
-    entries.push({ type: rawType, key, file: fileLabel, line, fields });
+    entries.push({ type: rawType, key, file: fileLabel, line, raw: rawEntry, fields });
   }
 
   return entries;
+}
+
+export function sortAndDedupeBibtex(content: string): {
+  formatted: string;
+  totalEntries: number;
+  removedDuplicates: number;
+} {
+  const entries = parseBibtex(content);
+  const seen = new Set<string>();
+  const unique: BibEntry[] = [];
+  let removedDuplicates = 0;
+
+  for (const e of entries) {
+    if (seen.has(e.key)) {
+      removedDuplicates++;
+      continue;
+    }
+    seen.add(e.key);
+    unique.push(e);
+  }
+
+  unique.sort((a, b) => a.key.localeCompare(b.key));
+  return {
+    formatted: unique.map((e) => e.raw).join("\n\n") + (unique.length > 0 ? "\n" : ""),
+    totalEntries: unique.length,
+    removedDuplicates,
+  };
 }
 
 export function extractTexCitations(
@@ -142,7 +169,6 @@ export function extractTexCitations(
   const citeRegex = /\\(?:[a-zA-Z]*cite[a-zA-Z]*\*?)(?:\[[^\]]*\]){0,2}\{([^}]+)\}/g;
 
   lines.forEach((raw, idx) => {
-    // Strip LaTeX comments (unescaped %)
     const noComment = raw.replace(/(^|[^\\])%.*/, "$1");
     let m: RegExpExecArray | null;
     const re = new RegExp(citeRegex.source, "g");
@@ -169,6 +195,16 @@ function normalizeTitle(title: string): string {
     .toLowerCase();
 }
 
+function findUnbracedAcronym(title: string): string | null {
+  // Remove braced groups like {LLM} or {DNA} before checking for bare ALL-CAPS acronyms
+  const unbraced = title.replace(/\{[^{}]*\}/g, " ");
+  const m = unbraced.match(/\b([A-Z]{2,6})\b/);
+  if (!m) return null;
+  const word = m[1];
+  if (["II", "III", "IV", "VI"].includes(word)) return null;
+  return word;
+}
+
 export function auditBibliography(
   entries: BibEntry[],
   citations: Array<{ key: string; file: string; line: number }> = [],
@@ -181,7 +217,6 @@ export function auditBibliography(
   const seenDois = new Map<string, BibEntry>();
 
   for (const entry of entries) {
-    // 1. Duplicate citation key
     if (seenKeys.has(entry.key)) {
       const first = seenKeys.get(entry.key)!;
       findings.push({
@@ -196,7 +231,6 @@ export function auditBibliography(
       seenKeys.set(entry.key, entry);
     }
 
-    // 2. Missing required fields
     const req = REQUIRED_FIELDS[entry.type];
     if (req) {
       for (const field of req) {
@@ -213,7 +247,17 @@ export function auditBibliography(
       }
     }
 
-    // 3. Invalid year
+    if (entry.type === "misc" && !entry.fields.eprint && !entry.fields.doi && !entry.fields.url) {
+      findings.push({
+        file: entry.file,
+        line: entry.line,
+        rule: "BIB009-MISC-MISSING-ID",
+        severity: "warning",
+        key: entry.key,
+        message: `@misc "${entry.key}" has no eprint, doi, or url identifier.`,
+      });
+    }
+
     if (entry.fields.year && !/^\d{4}$/.test(entry.fields.year.trim())) {
       findings.push({
         file: entry.file,
@@ -225,7 +269,6 @@ export function auditBibliography(
       });
     }
 
-    // 4. Unescaped & or % in title
     if (entry.fields.title && /(^|[^\\])[&%]/.test(entry.fields.title)) {
       findings.push({
         file: entry.file,
@@ -237,8 +280,19 @@ export function auditBibliography(
       });
     }
 
-    // 5. Duplicate title
     if (entry.fields.title) {
+      const acr = findUnbracedAcronym(entry.fields.title);
+      if (acr) {
+        findings.push({
+          file: entry.file,
+          line: entry.line,
+          rule: "BIB010-UNBRACED-ACRONYM",
+          severity: "info",
+          key: entry.key,
+          message: `Unbraced acronym "${acr}" in title may be lowercased by BibTeX styles; wrap as {${acr}}.`,
+        });
+      }
+
       const norm = normalizeTitle(entry.fields.title);
       if (norm.length >= 12) {
         if (seenTitles.has(norm)) {
@@ -259,7 +313,6 @@ export function auditBibliography(
       }
     }
 
-    // 6. Duplicate DOI
     if (entry.fields.doi) {
       const normDoi = entry.fields.doi.trim().toLowerCase().replace(/^https?:\/\/doi\.org\//, "");
       if (seenDois.has(normDoi)) {
@@ -280,7 +333,6 @@ export function auditBibliography(
     }
   }
 
-  // 7. Cross-check \cite{} references in .tex files
   if (texFiles > 0) {
     const citedKeys = new Set<string>();
     for (const c of citations) {
@@ -385,15 +437,14 @@ export function buildDemoReport(): BibReport {
 
 @inproceedings{smith2025scaling,
   author = {Smith, Jane},
-  title = {Scaling Laws & 100% Sparse Models},
+  title = {Scaling LLM & 100% Sparse Models},
   year = {2025a}
 }
 
-@article{orphan2024unused,
-  author = {Lee, Alex},
-  title = {An Uncited Baseline Paper},
-  journal = {Nature Methods},
-  year = {2024}
+@misc{preprint2026draft,
+  author = {Chen, Wei},
+  title = {Unpublished Notes},
+  year = {2026}
 }
 `;
   const demoTex = `
