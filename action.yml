@@ -1,0 +1,31 @@
+name: "bibcheck — BibTeX & LaTeX Citation Auditor"
+description: "Audit .bib and .tex files for duplicate keys, missing fields, broken \\cite{} references, and uncited entries."
+branding:
+  icon: "book-open"
+  color: "purple"
+
+inputs:
+  path:
+    description: "BibTeX file or LaTeX paper directory to audit"
+    required: false
+    default: "."
+  fail-on-error:
+    description: "Fail the workflow if any error-level citation issue is detected"
+    required: false
+    default: "true"
+  format:
+    description: "Output format (table, markdown, json)"
+    required: false
+    default: "markdown"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run bibcheck
+      shell: bash
+      run: |
+        FLAGS="--format ${{ inputs.format }}"
+        if [ "${{ inputs.fail-on-error }}" = "true" ]; then
+          FLAGS="$FLAGS --fail-on-error"
+        fi
+        npx --yes @farryq/bibcheck@0.1.0 "${{ inputs.path }}" $FLAGS
