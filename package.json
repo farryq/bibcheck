@@ -1,6 +1,6 @@
 {
   "name": "@farryq/bibcheck",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-dependency local BibTeX & LaTeX citation auditor — catch duplicate keys/DOIs, missing fields, broken \\cite{} refs, and uncited entries.",
   "type": "module",
   "license": "MIT",
