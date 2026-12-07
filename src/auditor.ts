@@ -315,6 +315,16 @@ export function auditBibliography(
 
     if (entry.fields.doi) {
       const normDoi = entry.fields.doi.trim().toLowerCase().replace(/^https?:\/\/doi\.org\//, "");
+      if (!/^10\.\d{4,9}\/\S+$/.test(normDoi)) {
+        findings.push({
+          file: entry.file,
+          line: entry.line,
+          rule: "BIB011-INVALID-DOI-FORMAT",
+          severity: "warning",
+          key: entry.key,
+          message: `Malformed DOI "${entry.fields.doi}" (expected format 10.xxxx/...).`,
+        });
+      }
       if (seenDois.has(normDoi)) {
         const prev = seenDois.get(normDoi)!;
         if (prev.key !== entry.key) {
@@ -330,6 +340,17 @@ export function auditBibliography(
       } else {
         seenDois.set(normDoi, entry);
       }
+    }
+
+    if (entry.fields.pages && /^\d+-\d+$/.test(entry.fields.pages.trim())) {
+      findings.push({
+        file: entry.file,
+        line: entry.line,
+        rule: "BIB012-SINGLE-DASH-PAGES",
+        severity: "info",
+        key: entry.key,
+        message: `Page range "${entry.fields.pages}" uses a single hyphen; use LaTeX en-dash ("--") instead.`,
+      });
     }
   }
 
