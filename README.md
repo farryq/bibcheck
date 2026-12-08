@@ -2,17 +2,21 @@
 
 **Zero-dependency local BibTeX & LaTeX citation auditor.**
 
-## What's New in v0.2.0
+## What's New in v0.5.0
 
+- **Interactive HTML Verification Console (`--format html`)**: Every BibTeX entry gets 1-click **`DOI` / `arXiv` / `Google Scholar`** buttons, exact `.tex` citation line & surrounding sentence context (with `vscode://` jump links), and personal "verified" checkboxes to inspect every reference with your own eyes.
+- **Online Metadata Verification (`--verify-online`)**: Opt-in zero-dependency Crossref API verification checking real published **author, title, year & venue** against your `.bib` entries to catch AI-hallucinated or mismatched citations (`BIB013-METADATA-MISMATCH`, `BIB014-UNVERIFIED-PAPER`).
 - **Auto-Sort & Deduplicate (`--sort-bib`)**: Alphabetically sort `.bib` entries by key and remove exact duplicate keys (with automatic `.bak` backup).
 - **SARIF 2.1.0 Output (`--format sarif`)**: Native GitHub Code Scanning integration.
-- **2 New Academic Rules**: `BIB009-MISC-MISSING-ID` (catches `@misc`/preprints missing `eprint`/`doi`/`url`) and `BIB010-UNBRACED-ACRONYM` (catches bare `LLM`/`GPU`/`DNA` acronyms that BibTeX styles lowercase).
 
 ## Quick Start
 
 ```bash
+# Generate interactive HTML audit + 1-click open-paper report with Crossref verification
+npx @farryq/bibcheck ./paper --verify-online --format html --out report.html
+
 # Instant zero-config demo
-npx @farryq/bibcheck --demo
+npx @farryq/bibcheck --demo --format html --out demo.html
 
 # Audit a LaTeX paper directory (.bib + .tex)
 npx @farryq/bibcheck ./paper --fail-on-error

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { auditPath, buildDemoReport, sortAndDedupeBibtex } from "./auditor.js";
+import { auditPath, buildDemoReport, sortAndDedupeBibtex, verifyReportOnline } from "./auditor.js";
 import { filterReportWithBaseline, loadBaseline, loadConfig, saveBaseline } from "./baseline.js";
 import { formatHtml, formatMarkdown, formatSarif, formatTable } from "./reporter.js";
 
@@ -21,12 +21,13 @@ Options:
   --out <file>            Write report to file
   --fail-on-error         Exit with code 1 if any error-level issue is detected
   --fail-on-warning       Exit with code 1 if any error or warning is detected
+  --verify-online         Verify author, title, year & venue against Crossref API (opt-in)
   --demo                  Run a zero-config synthetic demo
   -h, --help              Show help
 `);
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("-h") || args.includes("--help")) {
     printHelp();
@@ -42,6 +43,7 @@ function main(): void {
   let baselinePath: string | undefined;
   let failOnError = false;
   let failOnWarning = false;
+  let verifyOnline = false;
   let demo = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -49,6 +51,7 @@ function main(): void {
     if (a === "--sort-bib") sortBib = true;
     else if (a === "--fail-on-error") failOnError = true;
     else if (a === "--fail-on-warning") failOnWarning = true;
+    else if (a === "--verify-online") verifyOnline = true;
     else if (a === "--demo") demo = true;
     else if (a === "--config" && args[i + 1]) configPath = args[++i];
     else if (a === "--save-baseline" && args[i + 1]) saveBaselinePath = args[++i];
@@ -94,6 +97,10 @@ function main(): void {
 
   if (!demo && baselinePath && fs.existsSync(baselinePath)) {
     report = filterReportWithBaseline(report, loadBaseline(baselinePath)).report;
+  }
+
+  if (verifyOnline) {
+    report = await verifyReportOnline(report);
   }
 
   const rendered =

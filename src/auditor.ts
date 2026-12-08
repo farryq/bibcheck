@@ -21,6 +21,44 @@ export interface BibFinding {
   message: string;
 }
 
+export interface TexCitation {
+  key: string;
+  file: string;
+  line: number;
+  context: string;
+  absPath?: string;
+}
+
+export interface OnlineCheckResult {
+  status: "verified" | "mismatch" | "not_found" | "error";
+  source: "crossref" | "arxiv";
+  matchedTitle?: string;
+  matchedAuthors?: string;
+  matchedYear?: string;
+  matchedVenue?: string;
+  mismatches: string[];
+}
+
+export interface BibEntrySummary {
+  key: string;
+  type: string;
+  title: string;
+  author: string;
+  year: string;
+  venue: string;
+  file: string;
+  line: number;
+  primaryUrl: string;
+  doiUrl?: string;
+  arxivUrl?: string;
+  url?: string;
+  scholarUrl: string;
+  issueCount: number;
+  maxSeverity: Severity | "clean";
+  citedIn: Array<{ file: string; line: number; context: string; absPath?: string }>;
+  onlineCheck?: OnlineCheckResult;
+}
+
 export interface BibReport {
   bibFiles: number;
   texFiles: number;
@@ -29,6 +67,47 @@ export interface BibReport {
   totalFindings: number;
   bySeverity: Record<Severity, number>;
   findings: BibFinding[];
+  entries: BibEntrySummary[];
+}
+
+function stripBraces(s: string | undefined): string {
+  return (s ?? "").replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+}
+
+export function resolvePaperLinks(entry: BibEntry): {
+  primaryUrl: string;
+  doiUrl?: string;
+  arxivUrl?: string;
+  url?: string;
+  scholarUrl: string;
+} {
+  const rawDoi = stripBraces(entry.fields.doi);
+  let doiUrl: string | undefined;
+  if (rawDoi) {
+    const cleanDoi = rawDoi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").trim();
+    if (cleanDoi) doiUrl = `https://doi.org/${cleanDoi}`;
+  }
+
+  const rawEprint = stripBraces(entry.fields.eprint || entry.fields.arxivid);
+  let arxivUrl: string | undefined;
+  if (rawEprint) {
+    const cleanArxiv = rawEprint.replace(/^arXiv:/i, "").trim();
+    if (cleanArxiv) arxivUrl = `https://arxiv.org/abs/${cleanArxiv}`;
+  } else if (rawDoi && /10\.48550\/arXiv\./i.test(rawDoi)) {
+    const id = rawDoi.replace(/^.*10\.48550\/arXiv\./i, "").trim();
+    if (id) arxivUrl = `https://arxiv.org/abs/${id}`;
+  }
+
+  const rawUrl = stripBraces(entry.fields.url);
+  const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : undefined;
+
+  const title = stripBraces(entry.fields.title);
+  const author = stripBraces(entry.fields.author).split(/\s+and\s+/i)[0] ?? "";
+  const query = [title, author].filter(Boolean).join(" ").trim() || entry.key;
+  const scholarUrl = `https://scholar.google.com/scholar?q=${encodeURIComponent(query)}`;
+
+  const primaryUrl = doiUrl || arxivUrl || url || scholarUrl;
+  return { primaryUrl, doiUrl, arxivUrl, url, scholarUrl };
 }
 
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".venv", "__pycache__"]);
@@ -162,14 +241,16 @@ export function sortAndDedupeBibtex(content: string): {
 
 export function extractTexCitations(
   texContent: string,
-  fileLabel = "main.tex"
-): Array<{ key: string; file: string; line: number }> {
-  const citations: Array<{ key: string; file: string; line: number }> = [];
+  fileLabel = "main.tex",
+  absPath?: string
+): TexCitation[] {
+  const citations: TexCitation[] = [];
   const lines = texContent.split(/\r?\n/);
   const citeRegex = /\\(?:[a-zA-Z]*cite[a-zA-Z]*\*?)(?:\[[^\]]*\]){0,2}\{([^}]+)\}/g;
 
   lines.forEach((raw, idx) => {
     const noComment = raw.replace(/(^|[^\\])%.*/, "$1");
+    const snippet = noComment.trim().replace(/\s+/g, " ").slice(0, 220);
     let m: RegExpExecArray | null;
     const re = new RegExp(citeRegex.source, "g");
     while ((m = re.exec(noComment)) !== null) {
@@ -178,7 +259,7 @@ export function extractTexCitations(
         .map((k) => k.trim())
         .filter(Boolean);
       for (const k of keys) {
-        citations.push({ key: k, file: fileLabel, line: idx + 1 });
+        citations.push({ key: k, file: fileLabel, line: idx + 1, context: snippet, absPath });
       }
     }
   });
@@ -207,7 +288,7 @@ function findUnbracedAcronym(title: string): string | null {
 
 export function auditBibliography(
   entries: BibEntry[],
-  citations: Array<{ key: string; file: string; line: number }> = [],
+  citations: Array<{ key: string; file: string; line: number; context?: string; absPath?: string }> = [],
   bibFiles = 1,
   texFiles = 0
 ): BibReport {
@@ -387,6 +468,39 @@ export function auditBibliography(
   const bySeverity: Record<Severity, number> = { error: 0, warning: 0, info: 0 };
   for (const f of findings) bySeverity[f.severity]++;
 
+  const citedByKey = new Map<string, Array<{ file: string; line: number; context: string; absPath?: string }>>();
+  for (const c of citations) {
+    const arr = citedByKey.get(c.key) ?? [];
+    arr.push({ file: c.file, line: c.line, context: c.context ?? "", absPath: c.absPath });
+    citedByKey.set(c.key, arr);
+  }
+
+  const sevRank: Record<Severity, number> = { error: 3, warning: 2, info: 1 };
+  const entrySummaries: BibEntrySummary[] = entries.map((entry) => {
+    const related = findings.filter((f) => f.key === entry.key && f.file === entry.file);
+    let maxSeverity: Severity | "clean" = "clean";
+    for (const f of related) {
+      if (maxSeverity === "clean" || sevRank[f.severity] > sevRank[maxSeverity]) {
+        maxSeverity = f.severity;
+      }
+    }
+    const links = resolvePaperLinks(entry);
+    return {
+      key: entry.key,
+      type: entry.type,
+      title: stripBraces(entry.fields.title) || "(Untitled)",
+      author: stripBraces(entry.fields.author) || "(Unknown author)",
+      year: stripBraces(entry.fields.year) || "—",
+      venue: stripBraces(entry.fields.journal || entry.fields.booktitle || entry.fields.publisher) || "—",
+      file: entry.file,
+      line: entry.line,
+      ...links,
+      issueCount: related.length,
+      maxSeverity,
+      citedIn: citedByKey.get(entry.key) ?? [],
+    };
+  });
+
   return {
     bibFiles,
     texFiles,
@@ -395,6 +509,7 @@ export function auditBibliography(
     totalFindings: findings.length,
     bySeverity,
     findings,
+    entries: entrySummaries,
   };
 }
 
@@ -425,7 +540,7 @@ export function auditPath(targetPath: string): BibReport {
 
   const baseDir = stat.isDirectory() ? abs : path.dirname(abs);
   const entries: BibEntry[] = [];
-  const citations: Array<{ key: string; file: string; line: number }> = [];
+  const citations: TexCitation[] = [];
 
   for (const bp of bibPaths.sort()) {
     const rel = path.relative(baseDir, bp) || path.basename(bp);
@@ -433,10 +548,115 @@ export function auditPath(targetPath: string): BibReport {
   }
   for (const tp of texPaths.sort()) {
     const rel = path.relative(baseDir, tp) || path.basename(tp);
-    citations.push(...extractTexCitations(fs.readFileSync(tp, "utf8"), rel));
+    citations.push(...extractTexCitations(fs.readFileSync(tp, "utf8"), rel, tp));
   }
 
   return auditBibliography(entries, citations, bibPaths.length, texPaths.length);
+}
+
+export async function verifyReportOnline(report: BibReport, timeoutMs = 6000): Promise<BibReport> {
+  const fetchJson = async (url: string): Promise<any> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        signal: ctrl.signal,
+        headers: { "User-Agent": "bibcheck/0.4.0 (mailto:opensource@bibcheck.local)" },
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  for (const entry of report.entries) {
+    let work: any = null;
+    if (entry.doiUrl) {
+      const doi = entry.doiUrl.replace(/^https?:\/\/doi\.org\//i, "");
+      const data = await fetchJson(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+      work = data?.message ?? null;
+    }
+    if (!work && entry.title && entry.title !== "(Untitled)") {
+      const data = await fetchJson(
+        `https://api.crossref.org/works?rows=1&query.title=${encodeURIComponent(entry.title)}`
+      );
+      work = data?.message?.items?.[0] ?? null;
+    }
+
+    if (!work) {
+      entry.onlineCheck = { status: "not_found", source: "crossref", mismatches: ["Crossref 未检索到匹配文献，请点开 Scholar 亲自核实"] };
+      report.findings.push({
+        file: entry.file,
+        line: entry.line,
+        rule: "BIB014-UNVERIFIED-PAPER",
+        severity: "warning",
+        key: entry.key,
+        message: `Online verification could not find "${entry.title}" in Crossref (possible fake/preprint citation).`,
+      });
+      report.bySeverity.warning++;
+      report.totalFindings++;
+      continue;
+    }
+
+    const matchedTitle = Array.isArray(work.title) ? String(work.title[0] ?? "") : "";
+    const authorsArr: string[] = Array.isArray(work.author)
+      ? work.author.map((a: any) => [a.family, a.given].filter(Boolean).join(", "))
+      : [];
+    const matchedAuthors = authorsArr.slice(0, 3).join("; ") + (authorsArr.length > 3 ? " et al." : "");
+    const yearParts =
+      work.published?.["date-parts"]?.[0] ||
+      work["published-print"]?.["date-parts"]?.[0] ||
+      work["published-online"]?.["date-parts"]?.[0] ||
+      work.created?.["date-parts"]?.[0];
+    const matchedYear = yearParts?.[0] ? String(yearParts[0]) : "";
+    const matchedVenue = Array.isArray(work["container-title"]) ? String(work["container-title"][0] ?? "") : "";
+
+    const mismatches: string[] = [];
+    const normBibTitle = normalizeTitle(entry.title);
+    const normRealTitle = normalizeTitle(matchedTitle);
+    if (normBibTitle && normRealTitle && !normRealTitle.includes(normBibTitle.slice(0, 18)) && !normBibTitle.includes(normRealTitle.slice(0, 18))) {
+      mismatches.push(`标题差异（真实：${matchedTitle.slice(0, 48)}）`);
+    }
+    const bibFirstAuthor = entry.author.toLowerCase().split(/[,;\s]+/)[0] ?? "";
+    const realAuthorsLower = authorsArr.join(" ").toLowerCase();
+    if (bibFirstAuthor && bibFirstAuthor !== "(unknown" && realAuthorsLower && !realAuthorsLower.includes(bibFirstAuthor)) {
+      mismatches.push(`第一作者不符（真实：${matchedAuthors || "未知"}）`);
+    }
+    const cleanBibYear = entry.year.replace(/[^\d]/g, "").slice(0, 4);
+    if (cleanBibYear && matchedYear && cleanBibYear !== matchedYear) {
+      mismatches.push(`年份不符（.bib写 ${entry.year}，真实 ${matchedYear}）`);
+    }
+
+    entry.onlineCheck = {
+      status: mismatches.length === 0 ? "verified" : "mismatch",
+      source: "crossref",
+      matchedTitle,
+      matchedAuthors,
+      matchedYear,
+      matchedVenue,
+      mismatches,
+    };
+
+    if (mismatches.length > 0) {
+      entry.issueCount++;
+      entry.maxSeverity = "error";
+      report.findings.push({
+        file: entry.file,
+        line: entry.line,
+        rule: "BIB013-METADATA-MISMATCH",
+        severity: "error",
+        key: entry.key,
+        message: `Metadata mismatch vs Crossref: ${mismatches.join("；")}`,
+      });
+      report.bySeverity.error++;
+      report.totalFindings++;
+    }
+  }
+
+  return report;
 }
 
 export function buildDemoReport(): BibReport {
