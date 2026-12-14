@@ -348,6 +348,30 @@ export function auditBibliography(
         key: entry.key,
         message: `Malformed year "${entry.fields.year}" (expected 4-digit YYYY).`,
       });
+    } else if (entry.fields.year) {
+      const yr = Number(entry.fields.year.trim());
+      const maxYear = new Date().getFullYear() + 1;
+      if (yr > maxYear || yr < 1450) {
+        findings.push({
+          file: entry.file,
+          line: entry.line,
+          rule: "BIB013-IMPLAUSIBLE-YEAR",
+          severity: "warning",
+          key: entry.key,
+          message: `Implausible publication year "${yr}" (expected 1450–${maxYear}).`,
+        });
+      }
+    }
+
+    if ((entry.type === "online" || entry.type === "electronic") && !entry.fields.url) {
+      findings.push({
+        file: entry.file,
+        line: entry.line,
+        rule: "BIB014-ONLINE-MISSING-URL",
+        severity: "warning",
+        key: entry.key,
+        message: `@${entry.type} entry "${entry.key}" is missing a url field.`,
+      });
     }
 
     if (entry.fields.title && /(^|[^\\])[&%]/.test(entry.fields.title)) {
