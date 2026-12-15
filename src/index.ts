@@ -1,10 +1,12 @@
 export {
   parseBibtex,
   sortAndDedupeBibtex,
+  protectTitleAcronyms,
   extractTexCitations,
   auditBibliography,
   auditPath,
   buildDemoReport,
+  type AcronymProtectionResult,
   type Severity,
   type BibEntry,
   type BibFinding,

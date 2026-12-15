@@ -683,6 +683,28 @@ export async function verifyReportOnline(report: BibReport, timeoutMs = 6000): P
   return report;
 }
 
+export interface AcronymProtectionResult {
+  protectedBib: string;
+  protectedCount: number;
+}
+
+const ACRONYM_RE = /(?<!\{)\b([A-Z]{2,}(?:-\d+)?)\b(?!\})/g;
+
+export function protectTitleAcronyms(bibContent: string): AcronymProtectionResult {
+  let protectedCount = 0;
+  const protectedBib = bibContent.replace(
+    /(\btitle\s*=\s*\{)([^{}\n]+)(\})/gi,
+    (_m, open: string, body: string, close: string) => {
+      const fixed = body.replace(ACRONYM_RE, (_am, acr: string) => {
+        protectedCount++;
+        return `{${acr}}`;
+      });
+      return `${open}${fixed}${close}`;
+    }
+  );
+  return { protectedBib, protectedCount };
+}
+
 export function buildDemoReport(): BibReport {
   const demoBib = `
 @article{vaswani2017attention,
