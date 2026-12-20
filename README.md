@@ -1,5 +1,9 @@
 # bibcheck
 
+[![npm version](https://img.shields.io/npm/v/@farryq/bibcheck.svg)](https://www.npmjs.com/package/@farryq/bibcheck)
+[![CI](https://github.com/farryq/bibcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/farryq/bibcheck/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Zero-dependency local BibTeX & LaTeX citation auditor.**
 
 ## What's New in v0.5.0
